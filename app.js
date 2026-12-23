@@ -87,6 +87,23 @@ function ask(q, yes) {
 }
 function last(id, before) { for (let i = W.length - 1; i >= 0; i--) if (W[i].d < before && W[i].e && W[i].e[id]) return {...W[i].e[id], d: W[i].d}; return null; }
 
+// ===== Apple Watch: «Команды» айфона открывают приложение с меткой go (начало) или end (конец) =====
+const fresh = w => w && Date.now() - w.st < 5 * 3600000 ? w : null;
+const watch = () => fresh(local.get('fd_watch'));
+const tick = f => f.et ? clock(f.et - f.st) : `<span data-clock="${f.st}">${clock(Date.now() - f.st)}</span>`;
+function fromWatch() {
+  const p = inTg ? tg.initDataUnsafe.start_param : '';
+  if (p !== 'go' && p !== 'end' || local.get('fd_seen') === tg.initData) return;
+  local.set('fd_seen', tg.initData);
+  const now = Date.now(), d = local.get('fd_draft'), go = p === 'go'; tab = 'home';
+  if (d && d.st && fresh(d)) { if (go) d.et = null; else d.et = d.et || now; form = d; saveDraft(); return toast(go ? 'Часы считают, время идёт' : 'Часы закончили. Проверь веса и сохрани'); }
+  if (d) return toast('Сначала закончи прошлую запись');
+  const w = watch();
+  if (go) { local.set('fd_watch', w ? {st: w.st} : {st: now}); toast('Часы считают. Выбери тренировку'); }
+  else if (w) { local.set('fd_watch', {st: w.st, et: w.et || now}); toast('Часы закончили. Выбери тренировку и впиши веса'); }
+  else toast('Начало с часов не пришло. Время впиши сама');
+}
+
 // ===== Фигура =====
 const NORM = {bust: 90, under: 74, waist: 68, hips: 97, thigh: 56, calf: 36};
 function filled(i) { // замер i: пропуски берём из соседних замеров, иначе из средних пропорций
@@ -111,12 +128,12 @@ const badge = t => `<span class="b k${t}">${t === 'c' ? 'К' : t}</span>`;
 const hour = () => { const h = new Date().getHours(); return h < 5 ? 'Доброй ночи' : h < 12 ? 'Доброе утро' : h < 18 ? 'Добрый день' : 'Добрый вечер'; };
 function vHome() {
   const now = new Date(), mon = new Date(now); mon.setDate(now.getDate() - (now.getDay() + 6) % 7);
-  const l = W.filter(r => r.t !== 'c').pop(), nx = l ? l.t % 3 + 1 : 1, d = local.get('fd_draft'), T = d ? d.t : nx, day = acts.day0;
+  const l = W.filter(r => r.t !== 'c').pop(), nx = l ? l.t % 3 + 1 : 1, d = local.get('fd_draft'), T = d ? d.t : nx, day = acts.day0, wt = watch();
   const wk = [...Array(7)].map((_, i) => { const x = new Date(mon); x.setDate(mon.getDate() + i); return iso(x); });
   const inW = W.filter(r => r.d >= wk[0] && r.d <= wk[6]), c = inW.filter(r => r.t === 'c').length;
   return `<p class="mute">${now.toLocaleDateString('ru-RU', {weekday: 'long', day: 'numeric', month: 'long'})}</p><h1>${hour()}</h1>
-  <section class="hero"><h2>${title(T)}</h2><p class="mute" style="margin-top:8px">${d ? d.st ? `Идёт <span data-clock="${d.st}">${clock(Date.now() - d.st)}</span>` : 'Не сохранена, ' + nice(d.d) : day ? 'За ' + nice(day) : 'Сегодня по программе'}</p>
-  ${d ? '<button class="gold" data-a="resume">Продолжить</button>' : `<button class="gold" data-a="start" data-v="${nx}">${day ? 'Записать тренировку' : 'Начать тренировку'}</button>`}</section>
+  <section class="hero"><h2>${title(T)}</h2><p class="mute" style="margin-top:8px">${d ? d.st ? (d.et ? 'Закончена, ' : 'Идёт ') + tick(d) : 'Не сохранена, ' + nice(d.d) : day ? 'За ' + nice(day) : wt ? (wt.et ? 'По часам ' : 'Часы считают ') + tick(wt) : 'Сегодня по программе'}</p>
+  ${d ? '<button class="gold" data-a="resume">Продолжить</button>' : `<button class="gold" data-a="start" data-v="${nx}">${day || wt ? 'Записать тренировку' : 'Начать тренировку'}</button>`}</section>
   ${d ? '<button class="txt" data-a="dropDraft" style="margin-top:6px">Отменить тренировку</button>' : `<div class="trio">${[1, 2, 3].filter(t => t !== nx).concat('c').map(t => `<button data-a="start" data-v="${t}">${badge(t)}${t === 'c' ? 'Кардио' : PLAN[t].name.replace(/:.*/, '')}</button>`).join('')}</div>`}
   <div class="card"><div class="row"><h3>Неделя</h3><span class="mute">силовые ${inW.length - c}/3, кардио ${c}/2</span></div><div class="wk">${wk.map((x, i) => { const r = inW.filter(r => r.d === x), t = (r.find(r => r.t !== 'c') || r[0] || {}).t; return `<div>${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'][i]}<i class="${t ? 'k' + t : ''} ${x === today() ? 'now' : ''}">${t === 'c' ? 'К' : t || ''}</i></div>`; }).join('')}</div></div>`;
 }
@@ -138,7 +155,7 @@ function vForm() {
   <div class="card"><label class="field">Дата<input type="date" id="f-date" value="${f.d}" max="${today()}"></label>${f.st ? '' : `<label class="field">Время, минут<input id="f-min" inputmode="numeric" maxlength="3" value="${esc(f.m)}"></label>`}${f.t === 'c' ? '' : `<label class="field">Кардио, минут<input id="f-cardio" inputmode="numeric" maxlength="3" value="${esc(f.c)}"></label>`}</div>
   <div class="card"><textarea id="f-note" rows="2" maxlength="300" aria-label="Заметка" placeholder="Заметка">${esc(f.n)}</textarea></div>
   ${f.st ? '<button class="txt" data-a="dropDraft" style="margin-top:8px">Отменить тренировку</button>' : ''}
-  <div class="bar">${f.st ? `<span class="clock" data-clock="${f.st}" role="timer">${clock(Date.now() - f.st)}</span>` : ''}<button class="gold" data-a="save" id="save">${f.st ? 'Закончить тренировку' : 'Сохранить'}</button></div>`;
+  <div class="bar">${f.st ? `<span class="clock" role="timer">${tick(f)}</span>` : ''}<button class="gold" data-a="save" id="save">${f.st && !f.et ? 'Закончить тренировку' : 'Сохранить'}</button></div>`;
 }
 
 function vCal() {
@@ -207,7 +224,7 @@ function render(top) {
 setInterval(() => $$('[data-clock]').forEach(x => x.textContent = clock(Date.now() - x.dataset.clock)), 500);
 let born = performance.now();
 function loaded() {
-  ready = true; setTimeout(() => { const d = resume.data; if (d && (d.form || d.mform)) { form = d.form; mform = d.mform; tab = d.tab; } render(true); }, Math.max(0, (resume.data ? 0 : 1500) - (performance.now() - born)));
+  ready = true; setTimeout(() => { const d = resume.data; if (d && (d.form || d.mform)) { form = d.form; mform = d.mform; tab = d.tab; } fromWatch(); render(true); }, Math.max(0, (resume.data ? 0 : 1500) - (performance.now() - born)));
 }
 
 // ===== Действия =====
@@ -221,7 +238,7 @@ const acts = {
   tab(v) { tab = v; at = null; acts.day0 = null; if (tv('6.1')) tg.HapticFeedback.selectionChanged(); render(true); },
   async start(v) {
     const t = v === 'c' ? 'c' : Number(v); if (local.get('fd_draft') && !await ask('Незаконченная тренировка удалится. Начать новую?', 'Начать новую')) return;
-    form = blank(t, acts.day0 || today()); if (!acts.day0) form.st = Date.now(); acts.day0 = null; saveDraft(); render(true);
+    form = blank(t, acts.day0 || today()); if (!acts.day0) { const w = watch(); form.st = w ? w.st : Date.now(); form.et = w && w.et || null; local.set('fd_watch', null); } acts.day0 = null; saveDraft(); render(true);
   },
   resume() { form = local.get('fd_draft'); render(true); },
   async dropDraft() { if (await ask('Отменить тренировку? Записанные веса пропадут.', 'Отменить тренировку')) { form = null; local.set('fd_draft', null); render(true); } },
@@ -243,7 +260,7 @@ const acts = {
       if (s.length) r.e[id] = {q: f.e[id].q, s};
     }
     if (String(f.c).trim()) { const c = num(f.c); if (c == null || c % 1) return toast('Минуты кардио нужны целым числом'); r.c = c; }
-    if (f.st) r.m = Math.max(1, Math.round((Date.now() - f.st) / 60000)); else if (String(f.m).trim()) { const m = num(f.m); if (m == null || m % 1) return toast('Время нужно целым числом минут'); r.m = m; }
+    if (f.st) r.m = Math.max(1, Math.round(((f.et || Date.now()) - f.st) / 60000)); else if (String(f.m).trim()) { const m = num(f.m); if (m == null || m % 1) return toast('Время нужно целым числом минут'); r.m = m; }
     if (f.t === 'c') r.c = r.m;
     if (f.t === 'c' ? !r.m : !Object.keys(r.e).length) return toast(f.t === 'c' ? 'Впиши минуты' : 'Впиши вес хотя бы в одном подходе');
     if (f.st && r.m > 300) { f.m = ''; f.st = null; saveDraft(); render(); $('#f-min').focus(); return toast('Таймер шёл больше 5 часов. Впиши время сама'); }
